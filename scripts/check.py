@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""克劳德壳子配置检查：claude 在不在、四档齐不齐、残留覆盖、冒烟问答。
+
+只读检查，不改任何配置。key 只报有无，绝不打印值。
+退出码：0 就绪；2 配置缺项或冲突；3 没装 claude；4 冒烟失败。
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REQUIRED = [
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL",
+    "CLAUDE_CODE_SUBAGENT_MODEL",
+]
+# 鉴权二选一：官方接入页用哪个就填哪个，两个都填可能冲突
+AUTH_VARS = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"]
+OPTIONAL = [
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+    "CLAUDE_CODE_EFFORT_LEVEL",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+    "API_TIMEOUT_MS",
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
+    "CLAUDE_CONFIG_DIR",
+]
+
+
+def find_claude():
+    p = shutil.which("claude")
+    if p:
+        return p
+    cand = Path.home() / ".local" / "bin" / "claude"
+    return str(cand) if cand.exists() else None
+
+
+def settings_files():
+    """用户级（CLAUDE_CONFIG_DIR 优先）+ 当前项目级 settings 文件。"""
+    files = []
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    base = Path(cfg).expanduser() if cfg else Path.home() / ".claude"
+    files.append(base / "settings.json")
+    files.append(base / "settings.local.json")
+    proj = Path.cwd() / ".claude"
+    files.append(proj / "settings.json")
+    files.append(proj / "settings.local.json")
+    seen, out = set(), []
+    for f in files:
+        if str(f) not in seen:
+            seen.add(str(f))
+            out.append(f)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description="克劳德壳子配置检查")
+    ap.add_argument("--smoke", action="store_true",
+                    help="配置齐全时发一句无头问答验通（会消耗少量额度）")
+    ap.add_argument("--timeout", type=int, default=120, help="冒烟超时秒数")
+    args = ap.parse_args()
+
+    claude = find_claude()
+    if not claude:
+        print("[缺] 没找到 claude 命令。装法：npm install -g @anthropic-ai/claude-code"
+              "（需 Node.js 18+，新版建议 22+）")
+        return 3
+    try:
+        ver = subprocess.run([claude, "--version"], capture_output=True,
+                             text=True, timeout=30)
+        print(f"[ok] claude: {claude}  版本: {ver.stdout.strip() or ver.stderr.strip()}")
+    except Exception as e:
+        print(f"[缺] claude --version 跑不起来：{e}")
+        return 3
+
+    problems = []
+    auth_set = [v for v in AUTH_VARS if os.environ.get(v, "").strip()]
+    if not auth_set:
+        problems.append("ANTHROPIC_AUTH_TOKEN/ANTHROPIC_API_KEY（二选一）")
+        print("[缺] 鉴权变量未设置：ANTHROPIC_AUTH_TOKEN 与 ANTHROPIC_API_KEY "
+              "按官方接入页二选一填")
+    elif len(auth_set) == 2:
+        problems.append("ANTHROPIC_AUTH_TOKEN 与 ANTHROPIC_API_KEY 同时存在")
+        print("[冲突] ANTHROPIC_AUTH_TOKEN 与 ANTHROPIC_API_KEY 同时存在，"
+              "可能冲突；按官方接入页只留一个。")
+    else:
+        print(f"[ok] {auth_set[0]} 已设置（值不打印）")
+
+    for name in REQUIRED:
+        val = os.environ.get(name, "").strip()
+        if not val:
+            problems.append(name)
+            print(f"[缺] {name} 未设置")
+        else:
+            print(f"[ok] {name}={val}")
+    for name in OPTIONAL:
+        val = os.environ.get(name, "").strip()
+        print(f"[{'ok' if val else '提示'}] {name}"
+              + (f"={val}" if val else " 未设置（可选，见 SKILL.md 第三步）"))
+
+    # settings.json 的 env 会覆盖终端变量：与 shell 不一致即冲突，阻塞就绪判定
+    for settings in settings_files():
+        if not settings.exists():
+            continue
+        try:
+            env = json.loads(settings.read_text(encoding="utf-8")).get("env", {})
+        except Exception as e:
+            problems.append(f"{settings} 解析失败")
+            print(f"[冲突] {settings} 解析失败（{e}），Claude Code 可能读不了它。")
+            continue
+        for k, v in env.items():
+            if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "API_TIMEOUT")):
+                continue
+            shell_val = os.environ.get(k, "").strip()
+            if shell_val and str(v).strip() != shell_val:
+                problems.append(f"{settings} 中 {k} 与终端变量冲突")
+                print(f"[冲突] {settings} 的 env 里 {k} 与终端导出值不一致，"
+                      "settings 的值会覆盖终端；换模型家时先清残留再写新值。")
+            elif not shell_val:
+                print(f"[提示] {k} 只在 {settings} 的 env 里设置，"
+                      "终端检查看不到它，实际以 settings 为准。")
+
+    if problems:
+        print(f"\n结论：未就绪，{len(problems)} 项问题：{'; '.join(problems)}。"
+              "四档漏填会在后台/子智能体场景静默失败，补齐再开工。")
+        return 2
+
+    if args.smoke:
+        print("\n冒烟：claude -p 一句问答（无工具、不存会话）…")
+        cmd = [claude, "-p", "只回复 OK 两个字母",
+               "--tools", "", "--no-session-persistence",
+               "--output-format", "json"]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               timeout=args.timeout)
+            ok, detail = False, (r.stdout or r.stderr or "").strip()
+            try:
+                data = json.loads(r.stdout)
+                result = str(data.get("result", ""))
+                ok = (r.returncode == 0 and data.get("is_error") is False
+                      and "ok" in result.lower())
+                detail = result or detail
+            except Exception:
+                ok = r.returncode == 0 and "ok" in detail.lower()
+            if ok:
+                print(f"[ok] 冒烟通过，回复：{detail[:200]}")
+            else:
+                print(f"[失败] 退出码 {r.returncode}，输出：{detail[:500]}")
+                print("排查顺序：端点与 key 是否同站同套餐 → 四档全填 → "
+                      "settings.json 残留 → 模型名拼写 → 额度。")
+                return 4
+        except subprocess.TimeoutExpired:
+            print(f"[失败] 冒烟超时（{args.timeout}s），查网络与端点。")
+            return 4
+    else:
+        print("\n结论：配置齐全。加 --smoke 可发一句问答验通端点与 key。")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
