@@ -155,6 +155,19 @@ class MainTests(unittest.TestCase):
         code, _ = self.run_main(argv=["--smoke"], run=[SimpleNamespace(stdout="1.0", stderr="", returncode=0), response])
         self.assertEqual(code, 4)
 
+    def test_smoke_failure_hides_raw_response_by_default(self):
+        response = SimpleNamespace(stdout="endpoint echoed secret-test-key", stderr="", returncode=1)
+        code, output = self.run_main(argv=["--smoke"], run=[SimpleNamespace(stdout="1.0", stderr="", returncode=0), response])
+        self.assertEqual(code, 4)
+        self.assertNotIn("secret-test-key", output)
+        self.assertIn("--smoke-debug", output)
+
+    def test_smoke_failure_shows_raw_response_with_debug_flag(self):
+        response = SimpleNamespace(stdout="endpoint echoed secret-test-key", stderr="", returncode=1)
+        code, output = self.run_main(argv=["--smoke", "--smoke-debug"], run=[SimpleNamespace(stdout="1.0", stderr="", returncode=0), response])
+        self.assertEqual(code, 4)
+        self.assertIn("secret-test-key", output)
+
     def test_settings_json_with_non_object_env_should_be_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             settings = Path(directory) / "settings.json"

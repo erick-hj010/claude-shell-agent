@@ -30,7 +30,7 @@ A configuration checker is included. It reports whether configuration is present
 
 ```bash
 python3 scripts/check.py           # 只查配置
-python3 scripts/check.py --smoke   # 再发一句问答验通
+python3 scripts/check.py --smoke   # one Q&A to verify (raw response hidden on failure; --smoke-debug to show)
 ```
 
 A typical coordinator dispatch (permissions and budget are constrained; the response is JSON):

@@ -86,6 +86,8 @@ def main():
     ap.add_argument("--smoke", action="store_true",
                     help="配置齐全时发一句无头问答验通（会消耗少量额度）")
     ap.add_argument("--timeout", type=int, default=120, help="冒烟超时秒数")
+    ap.add_argument("--smoke-debug", action="store_true",
+                    help="冒烟失败时打印最多 500 字符原始响应（可能含端点回显，默认不打印）")
     args = ap.parse_args()
 
     claude = find_claude()
@@ -167,6 +169,7 @@ def main():
             r = subprocess.run(cmd, capture_output=True, text=True,
                                timeout=args.timeout)
             ok, detail = False, (r.stdout or r.stderr or "").strip()
+            reason = "回复未含 OK"
             try:
                 data = json.loads(r.stdout)
                 if not isinstance(data, dict):
@@ -174,14 +177,22 @@ def main():
                 result = str(data.get("result", ""))
                 ok = (r.returncode == 0 and data.get("is_error") is False
                       and "ok" in result.lower())
+                if data.get("is_error") is not False:
+                    reason = "is_error 不为 false"
+                elif r.returncode != 0:
+                    reason = "进程退出码非零"
                 detail = result or detail
             except Exception:
                 ok = False
-                detail = f"冒烟输出不是有效 JSON：{detail}"
+                reason = "冒烟输出不是有效 JSON 对象"
             if ok:
                 print(f"[ok] 冒烟通过，回复：{detail[:200]}")
             else:
-                print(f"[失败] 退出码 {r.returncode}，输出：{detail[:500]}")
+                # 原始响应可能含端点回显的凭据/请求内容，默认不打印；
+                # 需要排障时显式加 --smoke-debug。
+                print(f"[失败] 退出码 {r.returncode}，{reason}。"
+                      + (f"原始输出：{detail[:500]}" if args.smoke_debug
+                         else "（原始响应未打印，加 --smoke-debug 查看）"))
                 print("排查顺序：端点与 key 是否同站同套餐 → 四档全填 → "
                       "settings.json 残留 → 模型名拼写 → 额度。")
                 return 4
