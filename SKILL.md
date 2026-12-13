@@ -135,8 +135,11 @@ export CLAUDE_CODE_SUBAGENT_MODEL=<模型名>
 - **主配置隔离**：小弟的配置不要写进主人原有的 `~/.claude`，
   更不要改 shell 的 rc 文件。给小弟单开一个配置目录，
   启动时带 `CLAUDE_CONFIG_DIR=<小弟专属目录>`，
-  它的 settings、会话、技能都收在那一处，
+  它的用户级 settings、会话、技能都收在那一处，
   换模型家、清残留、整目录删掉重来都不伤主人原配置。
+  注意这只隔离用户级配置：派活目录里的项目级
+  `.claude/settings.json` / `settings.local.json` 仍会被读到，
+  检查脚本会一并扫，冲突照样判未就绪。
 - Fable 档是新版 Claude Code（如 2.1.x）的档位；
   旧版不认这个变量、忽略不报错，填了无害，不填新版会缺档。
 - **key 只从环境变量或系统安全存储读**，
@@ -144,7 +147,9 @@ export CLAUDE_CODE_SUBAGENT_MODEL=<模型名>
   写进 `~/.claude/settings.json` 的 `env` 字段也可以，
   但要知道两件事：该文件里的值会覆盖终端导出的同名变量
   （旧配置残留会让新配置不生效、还不报错）；
-  文件里是明文 key，绝不提交进 git。
+  文件里是明文 key，绝不提交进 git；把该文件权限收紧为
+  仅本人可读写（如 `chmod 600`，目录 `chmod 700`），
+  并确认它不在云同步/备份的共享范围内。
   换模型家时先清旧值：settings.json 的 `env` 残留、
   shell 配置文件（`~/.bashrc`、`~/.zshrc`）里的旧导出，
   清完再写新值，重启 Claude Code。

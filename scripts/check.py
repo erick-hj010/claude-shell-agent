@@ -61,6 +61,26 @@ def settings_files():
     return out
 
 
+def configured_values(name):
+    """Return shell and settings values without exposing them in diagnostics."""
+    values = []
+    shell_value = os.environ.get(name, "").strip()
+    if shell_value:
+        values.append(("终端变量", shell_value))
+    for settings in settings_files():
+        if not settings.exists():
+            continue
+        try:
+            env = json.loads(settings.read_text(encoding="utf-8")).get("env", {})
+        except (OSError, UnicodeError, json.JSONDecodeError, AttributeError):
+            continue
+        if isinstance(env, dict):
+            value = env.get(name)
+            if isinstance(value, str) and value.strip():
+                values.append((str(settings), value.strip()))
+    return values
+
+
 def main():
     ap = argparse.ArgumentParser(description="克劳德壳子配置检查")
     ap.add_argument("--smoke", action="store_true",
@@ -82,7 +102,7 @@ def main():
         return 3
 
     problems = []
-    auth_set = [v for v in AUTH_VARS if os.environ.get(v, "").strip()]
+    auth_set = [v for v in AUTH_VARS if configured_values(v)]
     if not auth_set:
         problems.append("ANTHROPIC_AUTH_TOKEN/ANTHROPIC_API_KEY（二选一）")
         print("[缺] 鉴权变量未设置：ANTHROPIC_AUTH_TOKEN 与 ANTHROPIC_API_KEY "
@@ -95,26 +115,31 @@ def main():
         print(f"[ok] {auth_set[0]} 已设置（值不打印）")
 
     for name in REQUIRED:
-        val = os.environ.get(name, "").strip()
-        if not val:
+        values = configured_values(name)
+        if not values:
             problems.append(name)
             print(f"[缺] {name} 未设置")
         else:
-            print(f"[ok] {name}={val}")
+            print(f"[ok] {name} 已设置（值不打印）")
     for name in OPTIONAL:
         val = os.environ.get(name, "").strip()
         print(f"[{'ok' if val else '提示'}] {name}"
-              + (f"={val}" if val else " 未设置（可选，见 SKILL.md 第三步）"))
+              + (" 已设置（值不打印）" if val else " 未设置（可选，见 SKILL.md 第三步）"))
 
     # settings.json 的 env 会覆盖终端变量：与 shell 不一致即冲突，阻塞就绪判定
     for settings in settings_files():
         if not settings.exists():
             continue
         try:
-            env = json.loads(settings.read_text(encoding="utf-8")).get("env", {})
+            data = json.loads(settings.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("顶层必须是对象")
+            env = data.get("env", {})
+            if not isinstance(env, dict):
+                raise ValueError("env 必须是对象")
         except Exception as e:
             problems.append(f"{settings} 解析失败")
-            print(f"[冲突] {settings} 解析失败（{e}），Claude Code 可能读不了它。")
+            print(f"[冲突] {settings} 格式无效，Claude Code 可能读不了它。")
             continue
         for k, v in env.items():
             if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "API_TIMEOUT")):
@@ -144,12 +169,15 @@ def main():
             ok, detail = False, (r.stdout or r.stderr or "").strip()
             try:
                 data = json.loads(r.stdout)
+                if not isinstance(data, dict):
+                    raise ValueError("冒烟输出不是 JSON 对象")
                 result = str(data.get("result", ""))
                 ok = (r.returncode == 0 and data.get("is_error") is False
                       and "ok" in result.lower())
                 detail = result or detail
             except Exception:
-                ok = r.returncode == 0 and "ok" in detail.lower()
+                ok = False
+                detail = f"冒烟输出不是有效 JSON：{detail}"
             if ok:
                 print(f"[ok] 冒烟通过，回复：{detail[:200]}")
             else:

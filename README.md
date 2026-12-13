@@ -1,5 +1,7 @@
 # claude-shell-agent：克劳德壳子小弟
 
+[English](README.en.md) · [日本語](README.ja.md)
+
 把支持 Tool Use 且兼容 Anthropic 协议的第三方/免费模型
 接进 Claude Code 壳子当小弟，再把技能装进去。
 你的主智能体当总管：选模型、配端点、装技能、定标派活、验收落盘，
