@@ -78,6 +78,13 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("跑不起来", output)
 
+    def test_version_nonzero_exit_returns_three(self):
+        code, output = self.run_main(
+            run=[SimpleNamespace(stdout="", stderr="broken cli", returncode=1)])
+        self.assertEqual(code, 3)
+        self.assertIn("退出码非零", output)
+        self.assertNotIn("配置齐全", output)
+
     def test_no_auth_and_missing_required_returns_two(self):
         code, output = self.run_main(env={})
         self.assertEqual(code, 2)

@@ -98,6 +98,11 @@ def main():
     try:
         ver = subprocess.run([claude, "--version"], capture_output=True,
                              text=True, timeout=30)
+        if ver.returncode != 0:
+            detail = (ver.stderr.strip() or ver.stdout.strip())[:200]
+            print(f"[缺] claude --version 退出码非零（{ver.returncode}）"
+                  + (f"：{detail}" if detail else ""))
+            return 3
         print(f"[ok] claude: {claude}  版本: {ver.stdout.strip() or ver.stderr.strip()}")
     except Exception as e:
         print(f"[缺] claude --version 跑不起来：{e}")
