@@ -89,6 +89,8 @@ def main():
     ap.add_argument("--smoke-debug", action="store_true",
                     help="冒烟失败时打印最多 500 字符原始响应（可能含端点回显，默认不打印）")
     args = ap.parse_args()
+    if args.timeout <= 0:
+        ap.error("--timeout 必须为正数")
 
     claude = find_claude()
     if not claude:
@@ -129,7 +131,7 @@ def main():
         else:
             print(f"[ok] {name} 已设置（值不打印）")
     for name in OPTIONAL:
-        val = os.environ.get(name, "").strip()
+        val = configured_values(name)
         print(f"[{'ok' if val else '提示'}] {name}"
               + (" 已设置（值不打印）" if val else " 未设置（可选，见 SKILL.md 第三步）"))
 
@@ -151,6 +153,12 @@ def main():
         for k, v in env.items():
             if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "API_TIMEOUT")):
                 continue
+            if k in REQUIRED or k in AUTH_VARS:
+                if not isinstance(v, str) or not v.strip():
+                    problems.append(f"{settings} 中 {k} 为空或不是字符串")
+                    print(f"[冲突] {settings} 的 env 里 {k} 为空或不是字符串，"
+                          "会覆盖其它来源的有效值；删掉该项或填有效值。")
+                    continue
             shell_val = os.environ.get(k, "").strip()
             if shell_val and str(v).strip() != shell_val:
                 problems.append(f"{settings} 中 {k} 与终端变量冲突")
@@ -174,14 +182,14 @@ def main():
             r = subprocess.run(cmd, capture_output=True, text=True,
                                timeout=args.timeout)
             ok, detail = False, (r.stdout or r.stderr or "").strip()
-            reason = "回复未含 OK"
+            reason = "回复不是 OK"
             try:
                 data = json.loads(r.stdout)
                 if not isinstance(data, dict):
                     raise ValueError("冒烟输出不是 JSON 对象")
                 result = str(data.get("result", ""))
                 ok = (r.returncode == 0 and data.get("is_error") is False
-                      and "ok" in result.lower())
+                      and result.strip().lower().rstrip(".!。") == "ok")
                 if data.get("is_error") is not False:
                     reason = "is_error 不为 false"
                 elif r.returncode != 0:

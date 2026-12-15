@@ -164,7 +164,7 @@ python3 "$SKILL_DIR/scripts/check.py"
 
 它逐项报：claude 在不在、版本、每个变量齐不齐（key 只报有无、不打印值）、
 用户级与项目级 settings 文件里有没有与终端冲突的覆盖残留
-（冲突直接判未就绪，不报假就绪）。缺哪项补哪项，不带病开工。
+（冲突直接判未就绪，不报假就绪；必需/鉴权变量在 settings 里为空或不是字符串同样判冲突，可选项在 settings 里有值也算已设置）。缺哪项补哪项，不带病开工。
 
 ## 第四步：给小弟装技能
 
@@ -209,7 +209,7 @@ Claude Code 的技能格式与 Muse 技能同构：
      --no-session-persistence --output-format json
    ```
 
-   校验返回 JSON 里 `is_error` 为 false 且回复含 OK，
+   校验返回 JSON 里 `is_error` 为 false 且回复恰好是 OK（允许首尾空白与句末标点，booking/not ok 这类含 ok 子串的不算通过），
    才算端点、key、主模型通；只看「有输出」会误判
    （报错信息也是输出）。检查脚本带 `--smoke` 参数可代跑；冒烟失败默认只报退出码与原因、不打印原始响应（防端点回显凭据进日志），排障显式加 `--smoke-debug` 才打印最多 500 字符。
    不要用 `--bare` 做冒烟：它会跳过部分鉴权与配置加载，
